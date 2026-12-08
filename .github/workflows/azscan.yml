@@ -1,0 +1,59 @@
+name: azscan
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'img|pdf'
+        required: true
+        default: 'img'
+      shard:
+        description: 'shard id (manifest name)'
+        required: true
+        default: 'img-0'
+      threads:
+        description: 'worker threads'
+        required: false
+        default: '4'
+      budget:
+        description: 'soft budget minutes'
+        required: false
+        default: '240'
+concurrency:
+  group: azscan-${{ inputs.shard }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get -qq update >/dev/null 2>&1 || true
+          sudo apt-get -qq install -y tesseract-ocr tesseract-ocr-eng >/dev/null 2>&1 || true
+          python3 -m pip -q install --disable-pip-version-check requests pymupdf pillow pillow-heif
+          tesseract --version | head -1
+      - name: scan
+        env:
+          KIND: ${{ inputs.kind }}
+          MANIFEST: manifests/${{ inputs.shard }}.txt
+          THREADS: ${{ inputs.threads }}
+          BUDGET_MIN: ${{ inputs.budget }}
+          OUTDIR: out
+        run: python3 azscan.py
+      - name: show
+        if: always()
+        run: |
+          head -c 4000 out/summary.json || true
+          echo; wc -l out/processed.txt out/hits.jsonl 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: az-${{ inputs.shard }}-${{ github.run_id }}
+          path: |
+            out/hits.jsonl
+            out/processed.txt
+            out/summary.json
+          if-no-files-found: ignore
